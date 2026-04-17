@@ -26,7 +26,6 @@ def build_orchestrator(model: str, registry: ToolRegistry):
         state_schema=OrchestratorState,
         checkpointer=MemorySaver(),
         middleware=[
-            # Legacy confirmation/resume middleware is intentionally disabled.
             ToolCallLoggingMiddleware(),
         ],
     )

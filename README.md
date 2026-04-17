@@ -14,19 +14,19 @@ The current runtime is intentionally simple:
 
 1. `summary_agent` accepts `content_to_summarize` and returns a `SummaryToolOutput`.
 2. `share_agent` accepts `share_query` plus optional `message_to_share`.
-3. `share_agent` does **not** pause for confirmation right now.
-4. `share_agent` immediately dispatches through an internal agent that can call exactly one of:
+3. `share_agent` pauses with a LangGraph interrupt before delivery so the user can confirm, cancel, or edit the message.
+4. After approval, `share_agent` dispatches through an internal agent that can call exactly one of:
    - `send_email`
    - `send_slack`
-5. Middleware captures normalized tool outputs into an in-memory execution log.
-6. `ResponseAssembler` turns those records into the final API response.
+5. `OrchestrationService` resumes the same `conversation_id` thread when the next user turn answers that confirmation.
+6. Middleware captures normalized tool outputs into an in-memory execution log.
+7. `ResponseAssembler` turns those records into the final API response.
 
 ## Important Caveats
 
-- `summary_agent` currently returns a deterministic placeholder summary block rather than a topic-accurate summary.
+- `summary_agent` currently returns a simple deterministic extractive summary, not a model-generated abstractive summary.
 - `send_email` and `send_slack` are mock delivery tools. They return a fake `delivery_id` and `status='sent'`.
-- Interrupt/resume confirmation flow is currently disabled.
-- LangGraph `MemorySaver()` is still used for thread state, but execution records are collected in a simple module-level list during each request.
+- LangGraph `MemorySaver()` is used for thread state and pending interrupts, but execution records are still collected in a simple module-level list during each request.
 
 ## Project Layout
 
@@ -37,7 +37,7 @@ The current runtime is intentionally simple:
 - [service.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/service.py:1): request payload creation and response assembly
 - [response_assembler.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/response_assembler.py:1): builds `UserResponse` from `ExecutionRecord` items
 - [summary_tool.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/tools/summary_tool.py:1): deterministic summary tool
-- [share_tool.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/tools/share_tool.py:1): direct share dispatch and internal delivery agent
+- [share_tool.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/tools/share_tool.py:1): share confirmation interrupt plus internal delivery agent
 - [outcome_adapters.py](/Users/karan/Desktop/Cognos_multi_agent/multi_agent_orchestrator/Langchain/Orchestrator/src/Orchestrator/tools/outcome_adapters.py:1): tool normalization helpers
 
 ## Request Flow
@@ -69,6 +69,8 @@ top-level LLM
   -> normalized success ToolMessage
   -> top-level LLM reads summary output
   -> share_agent(share_query=..., message_to_share=<summary>)
+  -> interrupt(payload asking for confirmation)
+  -> next user turn resumes with approve / cancel / edit
   -> internal dispatcher agent
   -> send_email(...)
   -> normalized success ToolMessage

@@ -6,6 +6,7 @@ from typing import Any, Type
 
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
+from langgraph.errors import GraphInterrupt
 from pydantic import BaseModel, Field
 
 from Orchestrator.debug import debug_breakpoint, trace
@@ -127,6 +128,7 @@ def build_failure_outcome(
         error=error,
     )
 
+
 def normalize_tool_output(
     raw: Any,
     fallback_message: str = 'Tool execution completed',
@@ -157,9 +159,6 @@ def normalize_tool_output(
         return build_success_outcome(raw=raw, message=fallback_message, intent=fallback_intent)
 
     if isinstance(raw, dict):
-        # Instrumented-result and __interrupt__ normalization are commented out
-        # so raw dict outputs fall through to the simplest success path.
-
         structured = raw.get('structured_response')
         if structured is not None:
             return build_success_outcome(
@@ -201,6 +200,8 @@ class NormalizedToolAdapter(BaseTool):
                 raw = self.wrapped_tool.invoke(kwargs)
             else:
                 raw = self.wrapped_tool(**kwargs)
+        except GraphInterrupt:
+            raise
         except ToolFailure as exc:
             return build_failure_outcome(
                 message=exc.message or self.failure_message,
@@ -226,6 +227,8 @@ class NormalizedToolAdapter(BaseTool):
                 raw = self.wrapped_tool(**kwargs)
                 if isawaitable(raw):
                     raw = await raw
+        except GraphInterrupt:
+            raise
         except ToolFailure as exc:
             return build_failure_outcome(
                 message=exc.message or self.failure_message,

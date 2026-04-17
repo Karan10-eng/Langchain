@@ -35,26 +35,7 @@ def build_summary_payload(content_to_summarize: str) -> SummaryToolOutput:
     summary = ' '.join(segments[:2]).strip()
     if not summary:
         summary = source
-    return SummaryToolOutput(
-        summary=(
-            "A summary is a condensed version of a longer work that captures the essential "
-            "points, main arguments, and key facts while omitting minor details and personal "
-            "opinions to provide a brief yet comprehensive overview of the original content. "
-            "By focusing on the core message and primary structure, it allows a reader to "
-            "quickly grasp the fundamental meaning and purpose of a text without having to "
-            "consume the entire piece from start to finish. This process requires the writer "
-            "to identify the most significant information and rephrase it in their own words, "
-            "ensuring that the final output is significantly shorter than the source material "
-            "while remaining accurate and objective. It is an invaluable tool in academic, "
-            "professional, and creative settings for efficiently communicating complex ideas, "
-            "tracking progress in research, or providing a high-level synopsis of a narrative "
-            "or report. Ultimately, a well-crafted summary serves as a functional bridge "
-            "between a detailed original work and the need for quick comprehension, making it "
-            "a critical skill for clear and effective communication in any field. Would you "
-            "like me to break down the specific steps to follow when writing a summary of this "
-            "length?"
-        )
-    )
+    return SummaryToolOutput(summary=summary)
 
 
 def _maybe_raise_dummy_summary_error(content_to_summarize: str) -> None:

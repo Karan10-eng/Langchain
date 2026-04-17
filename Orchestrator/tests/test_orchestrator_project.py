@@ -2,7 +2,6 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from langchain.tools import tool
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from langgraph.types import Command, Interrupt
@@ -16,12 +15,9 @@ from Orchestrator.service import OrchestrationService
 from Orchestrator.schemas import (
     ExecutionRecord,
     FinalResponse,
-    InstrumentedToolResult,
-    ToolInstrumentation,
     UserRequest,
 )
 from Orchestrator.tools import share_tool as share_tool_module
-from Orchestrator.tools.outcome_adapters import normalize_tool_output
 from Orchestrator.tools.share_tool import build_share_agent
 from Orchestrator.tools.summary_tool import (
     DUMMY_SUMMARY_FAILURE_MARKER,
@@ -336,65 +332,6 @@ def test_registry_wrapper_normalizes_summary_failure_with_intent():
     assert result['intent'] == 'summarize_content'
     assert result['message'] == 'summary_agent failed during execution'
     assert result['error'] == 'Dummy summary tool failure triggered for testing'
-
-
-def test_registry_wrapper_normalizes_instrumented_success_with_details():
-    @tool('instrumented_success_tool')
-    def instrumented_success_tool(text: str) -> InstrumentedToolResult:
-        """Return an instrumented success result."""
-        return InstrumentedToolResult(
-            output={'text': text},
-            message='Validation passed',
-            instrumentation=ToolInstrumentation(
-                success=True,
-                billable=True,
-                credits_to_charge=1,
-                metadata={'validator': 'demo'},
-            ),
-        )
-
-    wrapped_tool = _wrap_tool(
-        ToolRegistry(),
-        instrumented_success_tool,
-        intent='instrumented_success',
-        success_message='instrumented_success_tool completed successfully',
-        failure_message='instrumented_success_tool failed during execution',
-    )
-
-    result = wrapped_tool.invoke({'text': 'hello'})
-
-    assert result['kind'] == 'success'
-    assert result['message'] == 'Validation passed'
-    assert result['output'] == {'text': 'hello'}
-    assert result['details']['instrumentation']['billable'] is True
-    assert result['details']['instrumentation']['credits_to_charge'] == 1
-
-
-def test_normalize_tool_output_supports_dict_instrumentation_payload():
-    outcome = normalize_tool_output(
-        {
-            'output': {'reason': 'validation failed'},
-            'message': 'Validation failed',
-            'instrumentation': {
-                'success': False,
-                'billable': False,
-                'credits_to_charge': 0,
-                'validation_messages': ['Recipient is invalid'],
-                'metadata': {'validator': 'recipient'},
-            },
-        },
-        fallback_message='tool completed',
-        fallback_intent='validate_input',
-        failure_message='tool failed',
-    )
-
-    assert outcome.kind == 'failure'
-    assert outcome.intent == 'validate_input'
-    assert outcome.message == 'Validation failed'
-    assert outcome.error == 'Recipient is invalid'
-    assert outcome.output == {'reason': 'validation failed'}
-    assert outcome.details['instrumentation']['billable'] is False
-    assert outcome.details['instrumentation']['credits_to_charge'] == 0
 
 
 def test_share_tool_dispatches_email_directly(monkeypatch):

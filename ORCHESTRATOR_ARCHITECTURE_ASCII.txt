@@ -2,7 +2,7 @@ ORCHESTRATOR - CURRENT ASCII ARCHITECTURE
 =========================================
 
 This file reflects the CURRENT implementation.
-It intentionally describes the simplified direct-dispatch runtime.
+It describes the current interrupt-before-share runtime.
 
 
 1. STARTUP / WIRING
@@ -88,6 +88,9 @@ It intentionally describes the simplified direct-dispatch runtime.
       +--> _config_for_request()
       |      conversation_id -> thread_id
       |
+      +--> _pending_interrupts()
+      |      resume same thread when needed
+      |
       +--> reset_execution_log()
       |
       v
@@ -135,8 +138,8 @@ It intentionally describes the simplified direct-dispatch runtime.
     SummaryToolOutput
 
     NOTE:
-    The current implementation returns deterministic placeholder summary text.
-    The orchestration flow is real, but the summary content is not yet topic-accurate.
+    The current implementation returns a deterministic extractive summary.
+    The orchestration flow is real, but the summary content is still simple.
 
 
 5. SHARE TOOL
@@ -152,6 +155,13 @@ It intentionally describes the simplified direct-dispatch runtime.
       +--> _prepare_share_request(...)
       |
       v
+    interrupt(...)
+      |
+      +--> approve -> continue
+      +--> cancel  -> ToolFailure
+      +--> edit    -> ask again with updated message
+      |
+      v
     ChannelDispatchInput(recipient, message)
       |
       v
@@ -164,8 +174,7 @@ It intentionally describes the simplified direct-dispatch runtime.
              returns ShareToolOutput(channel=slack, status=sent)
 
     NOTE:
-    There is NO active confirmation interrupt path right now.
-    share_agent dispatches immediately.
+    Delivery happens only after the user confirms what will be shared.
 
 
 6. NORMALIZATION
@@ -215,8 +224,7 @@ It intentionally describes the simplified direct-dispatch runtime.
 8. CURRENT CAVEATS
 ------------------
 
-    - interrupt/resume is disabled
     - share delivery is mock only
-    - summary content is placeholder text
+    - summary content is deterministic and simple
     - execution log is in-process, not durable
     - MemorySaver is thread memory, not persistent storage

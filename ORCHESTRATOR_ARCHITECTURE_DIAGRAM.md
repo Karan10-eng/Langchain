@@ -25,10 +25,11 @@ flowchart TD
         B3["service.handle_async(...)"]
         B4["_messages_for_request()<br/>latest user message only"]
         B5["_config_for_request()<br/>conversation_id -> thread_id"]
-        B6["reset_execution_log()"]
-        B7["compiled agent.ainvoke(payload, config)"]
+        B6["_pending_interrupts()<br/>resume existing thread when needed"]
+        B7["reset_execution_log()"]
+        B8["compiled agent.ainvoke(payload or Command(resume), config)"]
 
-        B1 --> B2 --> B3 --> B4 --> B5 --> B6 --> B7
+        B1 --> B2 --> B3 --> B4 --> B5 --> B6 --> B7 --> B8
     end
 
     subgraph RUNTIME["Top-Level Agent Runtime"]
@@ -42,7 +43,7 @@ flowchart TD
         D1["SummaryAgentTool._run/_arun"]
         D2["_clean_summary_source(...)"]
         D3["build_summary_payload(...)"]
-        D4["SummaryToolOutput<br/>current implementation returns placeholder summary text"]
+        D4["SummaryToolOutput<br/>deterministic extractive summary"]
 
         D1 --> D2 --> D3 --> D4
     end
@@ -51,20 +52,21 @@ flowchart TD
         E1["ShareAgentTool._prepare_dispatch(...)"]
         E2["_extract_recipient(...)"]
         E3["_extract_share_message(...)"]
-        E4["ChannelDispatchInput<br/>recipient + message"]
-        E5["internal dispatcher agent<br/>create_agent(...)"]
-        E6["ToolCallLimitMiddleware(run_limit=1)"]
-        E7["send_email(...)"]
-        E8["send_slack(...)"]
-        E9["ShareToolOutput<br/>channel, recipient, prepared_message, delivery_id, status='sent'"]
+        E4["interrupt(...)<br/>confirm / cancel / edit"]
+        E5["ChannelDispatchInput<br/>recipient + message"]
+        E6["internal dispatcher agent<br/>create_agent(...)"]
+        E7["ToolCallLimitMiddleware(run_limit=1)"]
+        E8["send_email(...)"]
+        E9["send_slack(...)"]
+        E10["ShareToolOutput<br/>channel, recipient, prepared_message, delivery_id, status='sent'"]
 
         E1 --> E2
         E1 --> E3
         E2 --> E4
         E3 --> E4
-        E4 --> E5 --> E6
-        E6 --> E7 --> E9
-        E6 --> E8 --> E9
+        E4 --> E5 --> E6 --> E7
+        E7 --> E8 --> E10
+        E7 --> E9 --> E10
     end
 
     subgraph NORMALIZATION["Normalization + Recording"]
@@ -80,29 +82,28 @@ flowchart TD
 
     subgraph RESPONSE["Response Assembly"]
         G1["service.consume_execution_log()"]
-        G2["ResponseAssembler.build_response(...)"]
-        G3["default_presenter(record)"]
-        G4["UserResponse<br/>answer<br/>result.tool_results<br/>optional result.final"]
+        G2["interrupt-aware response builder"]
+        G3["ResponseAssembler.build_response(...)"]
+        G4["default_presenter(record)"]
+        G5["UserResponse<br/>answer<br/>result.tool_results<br/>optional result.final"]
 
-        G1 --> G2 --> G3 --> G4
+        G1 --> G2 --> G3 --> G4 --> G5
     end
 
     subgraph CAVEATS["Current Caveats"]
-        H1["summary_agent output is placeholder text"]
+        H1["summary_agent output is deterministic and simple"]
         H2["share delivery is mock only"]
-        H3["interrupt/resume is disabled"]
-        H4["execution log is in-memory only"]
+        H3["execution log is in-memory only"]
     end
 
     A9 --> B1
-    B7 --> C1
+    B8 --> C1
     C3 --> D1
     D4 --> F1
     C3 --> E1
-    E9 --> F1
+    E10 --> F1
     F6 --> G1
     H1 -. affects .-> D4
-    H2 -. affects .-> E9
-    H3 -. affects .-> E1
-    H4 -. affects .-> F6
+    H2 -. affects .-> E10
+    H3 -. affects .-> F6
 ```

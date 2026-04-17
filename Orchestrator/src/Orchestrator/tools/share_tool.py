@@ -9,6 +9,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware
 from langchain.tools import InjectedState, ToolRuntime, tool
 from langchain_core.tools import BaseTool
+from langgraph.types import interrupt
 from pydantic import Field
 
 from Orchestrator.debug import debug_breakpoint, trace
@@ -24,10 +25,6 @@ from Orchestrator.schemas import (
 
 EMAIL_PATTERN = re.compile(r'[\w.\-+]+@[\w.\-]+\.\w+')
 SLACK_PATTERN = re.compile(r'(#[A-Za-z0-9._-]+|@[A-Za-z0-9._-]+)')
-
-# Share confirmation interrupts are intentionally disabled in this simplified
-# read-through version. The share tool now prepares and dispatches immediately.
-
 
 def _extract_recipient(share_query: str) -> tuple[str | None, str | None]:
     email_match = EMAIL_PATTERN.search(share_query)
@@ -80,6 +77,122 @@ def _prepare_share_request(share_query: str, message_to_share: str | None) -> di
     }
     trace('share_agent.prepared_request', prepared)
     return prepared
+
+
+def _confirmation_question(
+    *,
+    recipient: str,
+    preferred_channel: str,
+    prepared_message: str,
+    has_prepared_message: bool,
+) -> str:
+    if has_prepared_message:
+        return f'Please confirm that I should share the prepared summary with {recipient}'
+    return (
+        f'Please confirm that I should share this via {preferred_channel} '
+        f'to {recipient}: "{prepared_message}"'
+    )
+
+
+def _confirmation_payload(
+    *,
+    recipient: str,
+    preferred_channel: str,
+    prepared_message: str,
+    has_prepared_message: bool,
+) -> dict[str, Any]:
+    payload = {
+        'kind': 'share_confirmation',
+        'intent': 'share_message',
+        'question': _confirmation_question(
+            recipient=recipient,
+            preferred_channel=preferred_channel,
+            prepared_message=prepared_message,
+            has_prepared_message=has_prepared_message,
+        ),
+        'recipient': recipient,
+        'preferred_channel': preferred_channel,
+        'prepared_message': prepared_message,
+        'allowed_responses': ['approve', 'cancel', 'edit: <new message>'],
+    }
+    trace('share_agent.confirmation.request', payload)
+    return payload
+
+
+def _normalize_confirmation_response(response: Any) -> dict[str, Any]:
+    if isinstance(response, dict):
+        normalized = dict(response)
+    elif isinstance(response, str):
+        text = response.strip()
+        lowered = text.lower()
+        if lowered.startswith('edit:'):
+            normalized = {'decision': 'edit', 'message_to_share': text.split(':', 1)[1].strip()}
+        elif lowered in {'approve', 'approved', 'yes', 'confirm', 'confirmed', 'ok', 'okay'}:
+            normalized = {'decision': 'approve'}
+        elif lowered in {'cancel', 'reject', 'rejected', 'no', 'stop'}:
+            normalized = {'decision': 'reject', 'reason': text}
+        else:
+            normalized = {'decision': 'reject', 'reason': text or 'User canceled the share request'}
+    else:
+        normalized = {'decision': 'reject', 'reason': 'Unsupported confirmation response'}
+
+    if normalized.get('decision') == 'cancel':
+        normalized['decision'] = 'reject'
+
+    trace('share_agent.confirmation.response', normalized)
+    return normalized
+
+
+def _confirmed_dispatch_input(
+    *,
+    share_query: str,
+    message_to_share: str | None,
+) -> ChannelDispatchInput:
+    prepared = _prepare_share_request(share_query, message_to_share)
+    has_prepared_message = bool((message_to_share or '').strip())
+
+    while True:
+        response = _normalize_confirmation_response(
+            interrupt(
+                _confirmation_payload(
+                    recipient=prepared['recipient'],
+                    preferred_channel=prepared['preferred_channel'],
+                    prepared_message=prepared['prepared_message'],
+                    has_prepared_message=has_prepared_message,
+                )
+            )
+        )
+        decision = (response.get('decision') or '').strip().lower()
+
+        if decision == 'approve':
+            return ChannelDispatchInput(
+                recipient=prepared['recipient'],
+                message=prepared['prepared_message'],
+            )
+
+        if decision == 'edit':
+            updated_message = (response.get('message_to_share') or '').strip()
+            if not updated_message:
+                raise ToolFailure(
+                    'An updated message is required when editing before delivery',
+                    message='share_agent was canceled before delivery',
+                )
+            prepared['prepared_message'] = updated_message
+            has_prepared_message = True
+            trace(
+                'share_agent.confirmation.edited',
+                {
+                    'recipient': prepared['recipient'],
+                    'preferred_channel': prepared['preferred_channel'],
+                    'prepared_message': prepared['prepared_message'],
+                },
+            )
+            continue
+
+        raise ToolFailure(
+            response.get('reason') or 'User canceled the share request',
+            message='share_agent was canceled before delivery',
+        )
 
 @tool('send_email')
 def send_email(
@@ -201,11 +314,9 @@ class ShareAgentTool(BaseTool):
                 'message_to_share': message_to_share,
             },
         )
-        prepared = _prepare_share_request(share_query, message_to_share)
-
-        payload = ChannelDispatchInput(
-            recipient=prepared['recipient'],
-            message=prepared['prepared_message'],
+        payload = _confirmed_dispatch_input(
+            share_query=share_query,
+            message_to_share=message_to_share,
         )
         trace(
             'share_agent.dispatch.input',

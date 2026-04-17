@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
+from langgraph.errors import GraphInterrupt
 from langgraph.types import Command
 
 from Orchestrator.debug import trace
@@ -125,6 +126,14 @@ class ToolCallLoggingMiddleware(AgentMiddleware):
         )
         try:
             result = handler(request)
+        except GraphInterrupt:
+            trace(
+                'orchestrator.tool_call.interrupt',
+                {
+                    'tool_name': tool_name,
+                },
+            )
+            raise
         except Exception as exc:
             trace(
                 'orchestrator.tool_call.error',
@@ -170,6 +179,14 @@ class ToolCallLoggingMiddleware(AgentMiddleware):
         )
         try:
             result = await handler(request)
+        except GraphInterrupt:
+            trace(
+                'orchestrator.tool_call.interrupt',
+                {
+                    'tool_name': tool_name,
+                },
+            )
+            raise
         except Exception as exc:
             trace(
                 'orchestrator.tool_call.error',

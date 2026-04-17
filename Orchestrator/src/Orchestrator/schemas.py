@@ -59,21 +59,6 @@ class ToolOutcome(BaseModel):
     error: str | None = None
 
 
-class ToolInstrumentation(BaseModel):
-    success: bool = True
-    billable: bool = True
-    credits_to_charge: int | None = None
-    validation_messages: list[str] = Field(default_factory=list)
-    metadata: dict[str, Any] = Field(default_factory=dict)
-
-
-class InstrumentedToolResult(BaseModel):
-    output: Any = None
-    instrumentation: ToolInstrumentation
-    message: str | None = None
-    error: str | None = None
-
-
 class SummaryToolInput(BaseModel):
     content_to_summarize: str = Field(
         description='Only the content that should be summarized, without sharing instructions'

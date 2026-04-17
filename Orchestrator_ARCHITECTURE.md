@@ -95,7 +95,7 @@ Current behavior:
 
 Important current caveat:
 
-- the summary payload is presently deterministic placeholder text, not a real topic-specific summary
+- the summary payload is deterministic and extractive, not a model-generated abstractive summary
 
 So the orchestration flow is valid, but the current content quality is intentionally not production-ready.
 
@@ -108,9 +108,9 @@ Current top-level behavior:
 1. parse recipient from `share_query`
 2. choose `email` or `slack`
 3. derive `prepared_message` from `message_to_share` or the raw share request
-4. immediately dispatch through an internal agent
-
-Interrupt/resume confirmation is currently disabled.
+4. interrupt before delivery and surface a confirmation payload
+5. resume on the next user turn with `approve`, `cancel`, or `edit`
+6. dispatch through an internal agent only after approval
 
 ### Internal Dispatcher
 
@@ -164,9 +164,11 @@ It does the following:
 1. converts `UserRequest` into the orchestrator payload
 2. sends only the latest user message for the current turn
 3. maps `conversation_id` to LangGraph `thread_id`
-4. calls `ainvoke(...)` when available
-5. consumes execution records after the run
-6. builds the final `UserResponse`
+4. checks for pending interrupts in LangGraph state
+5. resumes the graph with `Command(resume=...)` when the current turn is answering a confirmation
+6. calls `ainvoke(...)` when available
+7. consumes execution records after the run
+8. builds either an interrupt response or the final `UserResponse`
 
 Response precedence is currently:
 
@@ -174,7 +176,7 @@ Response precedence is currently:
 2. structured response
 3. final assistant message
 
-There is no active interrupt-specific response path in the current simplified runtime.
+If the orchestrator returns `__interrupt__`, the service builds a follow-up response from the interrupt payload and any partial tool results collected before the pause.
 
 ## Response Assembly
 
@@ -215,6 +217,9 @@ POST /chat
   -> middleware captures summary ExecutionRecord
   -> top-level agent reads summary output
   -> share_agent(message_to_share=<summary>)
+  -> interrupt(payload asking for confirmation)
+  -> first response returns summary result + follow-up question
+  -> next user turn resumes same thread with Command(resume=...)
   -> internal dispatcher
   -> send_email(...)
   -> middleware captures share ExecutionRecord
@@ -225,8 +230,7 @@ POST /chat
 
 ## Known Gaps
 
-- `summary_agent` output is placeholder text
+- `summary_agent` output is deterministic and simple
 - delivery is mock only
-- interrupt/resume approval is disabled
 - execution records are in-process only
 - `MemorySaver()` is not durable storage
