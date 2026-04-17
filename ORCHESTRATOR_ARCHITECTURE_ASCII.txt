@@ -1,0 +1,222 @@
+ORCHESTRATOR - CURRENT ASCII ARCHITECTURE
+=========================================
+
+This file reflects the CURRENT implementation.
+It intentionally describes the simplified direct-dispatch runtime.
+
+
+1. STARTUP / WIRING
+-------------------
+
+    +-------------------------------+
+    | main.py                       |
+    | bootstrap app                 |
+    +---------------+---------------+
+                    |
+                    v
+    +-------------------------------+
+    | dependencies.get_model()      |
+    | SUMMARY_SHARE_POC_MODEL       |
+    | APP_MODEL                     |
+    | fallback: gpt-5.4-mini        |
+    +---------------+---------------+
+                    |
+                    v
+    +-------------------------------+
+    | dependencies.build_registry() |
+    +---------------+---------------+
+                    |
+                    v
+    +---------------------------------------------------+
+    | ToolRegistry                                      |
+    |                                                   |
+    | register_tool(summary_agent, intent=summary)      |
+    | register_tool(share_agent, intent=share)          |
+    +---------------+-----------------------------------+
+                    |
+                    v
+    +---------------------------------------------------+
+    | registry.get_tools()                              |
+    | returns wrapped tools:                            |
+    | - summary_agent -> NormalizedToolAdapter          |
+    | - share_agent   -> NormalizedToolAdapter          |
+    +---------------+-----------------------------------+
+                    |
+                    v
+    +---------------------------------------------------+
+    | orchestrator.build_orchestrator()                 |
+    | create_agent(                                     |
+    |   model=...,                                      |
+    |   tools=registry.get_tools(),                     |
+    |   response_format=FinalResponse,                  |
+    |   state_schema=OrchestratorState,                 |
+    |   checkpointer=MemorySaver(),                     |
+    |   middleware=[ToolCallLoggingMiddleware()]        |
+    | )                                                 |
+    +---------------+-----------------------------------+
+                    |
+                    v
+    +-------------------------------+
+    | OrchestrationService          |
+    +---------------+---------------+
+                    |
+                    v
+    +-------------------------------+
+    | api.build_router(service)     |
+    | GET /health                   |
+    | POST /chat                    |
+    +-------------------------------+
+
+
+2. REQUEST FLOW
+---------------
+
+    User
+      |
+      v
+    POST /chat
+      |
+      v
+    api.chat(...)
+      |
+      v
+    service.handle_async(...)
+      |
+      +--> _messages_for_request()
+      |      latest user message only
+      |
+      +--> _config_for_request()
+      |      conversation_id -> thread_id
+      |
+      +--> reset_execution_log()
+      |
+      v
+    compiled LangGraph agent .ainvoke(...)
+      |
+      v
+    top-level LLM reads prompt + tool schemas
+      |
+      v
+    chooses summary_agent and/or share_agent
+
+
+3. TOOL RUNTIME
+---------------
+
+    +---------------------------------------------------+
+    | ToolCallLoggingMiddleware                         |
+    |                                                   |
+    | logs:                                             |
+    | - middleware.tool_call.before                     |
+    | - orchestrator.tool_call.start                    |
+    | - orchestrator.tool_call.end                      |
+    | - middleware.tool_call.after                      |
+    |                                                   |
+    | also converts ToolMessage -> ExecutionRecord      |
+    | and appends it to module-level _EXECUTION_LOG     |
+    +---------------------------------------------------+
+
+
+4. SUMMARY TOOL
+---------------
+
+    summary_agent
+      |
+      v
+    SummaryAgentTool._run / _arun
+      |
+      v
+    _clean_summary_source(...)
+      |
+      v
+    build_summary_payload(...)
+      |
+      v
+    SummaryToolOutput
+
+    NOTE:
+    The current implementation returns deterministic placeholder summary text.
+    The orchestration flow is real, but the summary content is not yet topic-accurate.
+
+
+5. SHARE TOOL
+-------------
+
+    share_agent
+      |
+      v
+    ShareAgentTool._prepare_dispatch(...)
+      |
+      +--> _extract_recipient(...)
+      +--> _extract_share_message(...)
+      +--> _prepare_share_request(...)
+      |
+      v
+    ChannelDispatchInput(recipient, message)
+      |
+      v
+    internal dispatcher agent
+      |
+      +--> send_email(...)
+      |      returns ShareToolOutput(channel=email, status=sent)
+      |
+      +--> send_slack(...)
+             returns ShareToolOutput(channel=slack, status=sent)
+
+    NOTE:
+    There is NO active confirmation interrupt path right now.
+    share_agent dispatches immediately.
+
+
+6. NORMALIZATION
+----------------
+
+    raw tool output
+      |
+      v
+    normalize_tool_output(...)
+      |
+      v
+    ToolOutcome
+      |
+      v
+    ToolMessage
+      |
+      v
+    build_execution_record(...)
+      |
+      v
+    ExecutionRecord appended to _EXECUTION_LOG
+
+
+7. RESPONSE ASSEMBLY
+--------------------
+
+    service.consume_execution_log()
+      |
+      v
+    ResponseAssembler.build_response(...)
+      |
+      +--> one tool result  -> answer = single payload
+      |
+      +--> many tool results -> answer = array of
+      |                        {tool_name, answer}
+      |
+      v
+    UserResponse
+      |
+      +--> answer
+      +--> result.tool_results
+      +--> optional result.final
+      +--> needs_followup
+      +--> followup_questions
+
+
+8. CURRENT CAVEATS
+------------------
+
+    - interrupt/resume is disabled
+    - share delivery is mock only
+    - summary content is placeholder text
+    - execution log is in-process, not durable
+    - MemorySaver is thread memory, not persistent storage
