@@ -7,6 +7,7 @@ from typing import Any, Type
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.errors import GraphInterrupt
+from langgraph.types import Interrupt
 from pydantic import BaseModel, Field
 
 from Orchestrator.debug import debug_breakpoint, trace
@@ -127,6 +128,32 @@ def build_failure_outcome(
         details=details or {},
         error=error,
     )
+
+
+def build_interrupt_outcome(interrupt_item: Interrupt | dict | Any) -> ToolOutcome:
+    payload = interrupt_item.value if isinstance(interrupt_item, Interrupt) else interrupt_item
+    if not isinstance(payload, dict):
+        payload = {'question': str(payload)}
+
+    question = str(payload.get('question') or 'Confirmation is required before continuing.')
+    details: dict[str, Any] = {}
+    interrupt_id = getattr(interrupt_item, 'id', None)
+    if interrupt_id:
+        details['interrupt_id'] = interrupt_id
+    kind = payload.get('kind')
+    if kind:
+        details['interrupt_kind'] = kind
+
+    outcome = ToolOutcome(
+        kind='interrupt',
+        intent=str(payload.get('intent')) if payload.get('intent') is not None else None,
+        message=question,
+        output={'pending_action': payload},
+        questions=[question],
+        details=details,
+    )
+    trace('outcome_adapters.interrupt', outcome.model_dump())
+    return outcome
 
 
 def normalize_tool_output(

@@ -11,6 +11,7 @@ from Orchestrator.debug import trace
 from Orchestrator.schemas import ExecutionRecord
 from Orchestrator.tools.outcome_adapters import (
     build_execution_record,
+    build_interrupt_outcome,
     tool_message_to_outcome,
 )
 
@@ -107,6 +108,18 @@ def _capture_execution_record(result: Any, *, tool_name: str, tool_call_id: str 
         )
 
 
+def _capture_interrupt_records(exc: GraphInterrupt, *, tool_call_id: str | None) -> None:
+    interrupts = exc.args[0] if exc.args else ()
+    for interrupt_item in interrupts or ():
+        record = build_execution_record(
+            tool_name='interrupt',
+            tool_call_id=tool_call_id,
+            outcome=build_interrupt_outcome(interrupt_item),
+        )
+        _append_execution_record(record)
+        trace('middleware.tool_call.recorded', record.model_dump())
+
+
 class ToolCallLoggingMiddleware(AgentMiddleware):
     def wrap_tool_call(self, request: ToolCallRequest, handler):
         tool_name = request.tool_call.get('name') or getattr(request.tool, 'name', 'tool')
@@ -126,7 +139,8 @@ class ToolCallLoggingMiddleware(AgentMiddleware):
         )
         try:
             result = handler(request)
-        except GraphInterrupt:
+        except GraphInterrupt as exc:
+            _capture_interrupt_records(exc, tool_call_id=tool_call_id)
             trace(
                 'orchestrator.tool_call.interrupt',
                 {
@@ -179,7 +193,8 @@ class ToolCallLoggingMiddleware(AgentMiddleware):
         )
         try:
             result = await handler(request)
-        except GraphInterrupt:
+        except GraphInterrupt as exc:
+            _capture_interrupt_records(exc, tool_call_id=tool_call_id)
             trace(
                 'orchestrator.tool_call.interrupt',
                 {

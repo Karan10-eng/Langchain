@@ -7,6 +7,7 @@ from Orchestrator.debug import debug_breakpoint, trace
 from Orchestrator.middleware import consume_execution_log, reset_execution_log
 from Orchestrator.response_assembler import ResponseAssembler
 from Orchestrator.schemas import ExecutionRecord, UserRequest, UserResponse
+from Orchestrator.tools.outcome_adapters import build_execution_record, build_interrupt_outcome
 from langgraph.types import Command, Interrupt, Overwrite
 
 
@@ -60,29 +61,11 @@ class OrchestrationService:
         if callable(update_state):
             update_state(config, values)
 
-    def _interrupt_payload(self, interrupt_item: Interrupt | dict) -> dict[str, object]:
-        payload = interrupt_item.value if isinstance(interrupt_item, Interrupt) else interrupt_item
-        return payload if isinstance(payload, dict) else {'question': str(payload)}
-
     def _interrupt_record(self, interrupt_item: Interrupt | dict) -> ExecutionRecord:
-        payload = self._interrupt_payload(interrupt_item)
-        question = str(payload.get('question') or 'Confirmation is required before continuing.')
-        details: dict[str, object] = {}
-        interrupt_id = getattr(interrupt_item, 'id', None)
-        if interrupt_id:
-            details['interrupt_id'] = interrupt_id
-        kind = payload.get('kind')
-        if kind:
-            details['interrupt_kind'] = kind
-
-        return ExecutionRecord(
+        return build_execution_record(
             tool_name='interrupt',
-            kind='interrupt',
-            intent=str(payload.get('intent') or ''),
-            message=question,
-            output={'pending_action': payload},
-            questions=[question],
-            details=details,
+            tool_call_id=None,
+            outcome=build_interrupt_outcome(interrupt_item),
         )
 
     def _resume_value_for_request(self, request: UserRequest) -> dict[str, str]:
@@ -160,23 +143,21 @@ class OrchestrationService:
         interrupts: tuple[Interrupt, ...],
         execution_records: list[ExecutionRecord],
     ) -> UserResponse:
-        interrupt_record = self._interrupt_record(interrupts[0])
+        interrupt_record = next(
+            (record for record in reversed(execution_records) if record.kind == 'interrupt'),
+            None,
+        )
+        if interrupt_record is None:
+            interrupt_record = self._interrupt_record(interrupts[0])
+            execution_records = [*execution_records, interrupt_record]
+
         interrupt_result = self.response_assembler.present_record(interrupt_record)
-
-        if execution_records:
-            response = self.response_assembler.build_response(
-                [*execution_records, interrupt_record],
-                structured=None,
-            )
-            response.result['interrupt'] = interrupt_result.model_dump()
-            response.needs_followup = True
-            response.followup_questions = interrupt_record.questions
-            trace('service.interrupt_response', response.model_dump())
-            return response
-
-        response = UserResponse(
-            answer=interrupt_result.answer,
-            result={
+        response = self.response_assembler.build_response(
+            execution_records,
+            structured=None,
+        )
+        response.result.update(
+            {
                 'kind': interrupt_record.kind,
                 'intent': interrupt_record.intent,
                 'message': interrupt_record.message,
@@ -184,10 +165,11 @@ class OrchestrationService:
                 'questions': interrupt_record.questions,
                 'details': interrupt_record.details,
                 'error': interrupt_record.error,
-            },
-            needs_followup=True,
-            followup_questions=interrupt_record.questions,
+            }
         )
+        response.result['interrupt'] = interrupt_result.model_dump()
+        response.needs_followup = True
+        response.followup_questions = interrupt_record.questions
         trace('service.interrupt_response', response.model_dump())
         return response
 
